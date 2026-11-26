@@ -27,9 +27,19 @@ function agents(): { name: string; key: string }[] {
     .filter((a): a is { name: string; key: string } => !!a && !!a.name && !!a.key);
 }
 
+// Constant-time string compare (Edge runtime has no crypto.timingSafeEqual).
+function safeEqual(a: string, b: string): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 function agentByKey(key: string | null | undefined): string | null {
   if (!key) return null;
-  const hit = agents().find((a) => a.key === key);
+  const hit = agents().find((a) => safeEqual(a.key, key));
   return hit ? hit.name : null;
 }
 
@@ -63,7 +73,7 @@ function check(header: string, list: Member[]): Member | null {
     if (i === -1) return null;
     const u = decoded.slice(0, i);
     const p = decoded.slice(i + 1);
-    return list.find((m) => m.name === u && m.pass === p) || null;
+    return list.find((m) => safeEqual(m.name, u) && safeEqual(m.pass, p)) || null;
   } catch {
     return null;
   }
@@ -76,7 +86,7 @@ export function middleware(req: NextRequest) {
   if (pathname.startsWith("/frame/")) {
     const token = pathname.slice("/frame/".length).split("/")[0];
     const expected = process.env.FRAME_TOKEN;
-    if (!expected || token !== expected) {
+    if (!expected || !safeEqual(token, expected)) {
       return new NextResponse("Not found", { status: 404 });
     }
     return NextResponse.next();
@@ -93,8 +103,8 @@ export function middleware(req: NextRequest) {
       secure: true,
       sameSite: "lax",
       path: "/",
-      // Chrome caps cookies at 400 days; the key itself never expires.
-      maxAge: 60 * 60 * 24 * 400,
+      // 90 days: a stolen cookie should not live forever. Rotate the key to revoke.
+      maxAge: 60 * 60 * 24 * 90,
     });
     return res;
   }
@@ -116,7 +126,7 @@ export function middleware(req: NextRequest) {
   // touch documents; the worst a copied token can do is tick a chore.
   if (req.method === "POST" && /^\/api\/frame\/chores\/\d+$/.test(pathname)) {
     const frameTok = req.nextUrl.searchParams.get("token");
-    if (frameTok && process.env.FRAME_TOKEN && frameTok === process.env.FRAME_TOKEN) {
+    if (frameTok && process.env.FRAME_TOKEN && safeEqual(frameTok, process.env.FRAME_TOKEN)) {
       const headers = new Headers(req.headers);
       headers.set("x-frame", "1");
       return NextResponse.next({ request: { headers } });
@@ -137,7 +147,7 @@ export function middleware(req: NextRequest) {
       req.method === "GET" &&
       frameTok &&
       process.env.FRAME_TOKEN &&
-      frameTok === process.env.FRAME_TOKEN
+      safeEqual(frameTok, process.env.FRAME_TOKEN)
     ) {
       const headers = new Headers(req.headers);
       headers.set("x-frame", "1");
@@ -147,7 +157,6 @@ export function middleware(req: NextRequest) {
   } else if (
     pathname.startsWith("/app/") ||
     pathname.startsWith("/api/frame") ||
-    pathname.startsWith("/api/debug") ||
     pathname === "/api/health" ||
     pathname.startsWith("/_next/") ||
     pathname === "/favicon.ico" ||

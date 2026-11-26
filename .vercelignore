@@ -1,0 +1,15 @@
+# Vercel CLI does NOT read .gitignore. Anything not listed here is uploaded
+# as deployment source and is visible to every member of the Vercel team.
+.env
+.env.*
+.frame-token
+.members.txt
+.members_env
+*.log
+.DS_Store
+node_modules
+.next
+tsconfig.tsbuildinfo
+public/app.bak.*
+frame-app/node_modules
+frame-app/dist
